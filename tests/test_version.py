@@ -34,6 +34,17 @@ def get_digit_prefix(s):
 
 
 class DebianVersionTest(TestCase):
+    def test_zero_revision_preserves_hyphenated_upstream(self):
+        for text in ("1.0-beta-0", "2:1.0-beta-rc1-0"):
+            with self.subTest(text=text):
+                parsed = Version.from_string(text)
+                assert str(parsed) == text
+                assert Version.from_string(str(parsed)) == parsed
+
+    def test_zero_revision_without_upstream_hyphen_stays_implicit(self):
+        assert str(Version.from_string("1.0-0")) == "1.0"
+        assert str(Version.from_string("1.0-beta-1")) == "1.0-beta-1"
+
     def test_Version_from_string_epoch(self):
         assert 0 == Version.from_string("0").epoch
         assert 0 == Version.from_string("0:0").epoch

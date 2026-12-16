@@ -87,7 +87,10 @@ class Version(object):
         else:
             version = f"{self.upstream}"
 
-        if self.revision not in (None, "0"):
+        # Without a revision, the last upstream hyphen would become the separator.
+        if self.revision not in (None, "0") or (
+            self.revision == "0" and "-" in (self.upstream or "")
+        ):
             version += f"-{self.revision}"
 
         return version
