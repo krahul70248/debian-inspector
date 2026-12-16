@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from collections.abc import MutableMapping
 from collections.abc import Sequence
 import email
+import email.utils
 import io
 import re
 import textwrap
@@ -226,10 +227,6 @@ def from_formatted_lines(lines):
             # containing a single space followed by a single full stop
             # character: rendered as blank lines.
             text.append("")
-        elif line.startswith(" ."):
-            # containing a space, a full stop and some more characters:  for
-            # future expansion.... but we keep them for now
-            text.append(line[2:])
         elif line.startswith(" "):
             # starting with a single space. kept stripped
             text.append(line.strip())
@@ -256,7 +253,7 @@ class DescriptionField(FieldMixin):
         lines = line_separated(value)
         if lines:
             synopsis = lines[0].strip()
-            text = from_formatted_lines(lines[1:])
+            text = from_formatted_lines(lines).partition("\n")[2]
             return cls(synopsis=synopsis, text=text)
         else:
             return cls(synopsis="")
@@ -270,8 +267,6 @@ class DescriptionField(FieldMixin):
         dumped = [syn]
         text = self.text or ""
         if text:
-            if text.startswith(" "):
-                text = text[1:]
             dumped.append(as_formatted_text(text))
         return "\n ".join(dumped)
 
@@ -300,6 +295,8 @@ class FileField(FieldMixin):
         return cls(checksum=checksum, size=size, name=name)
 
     def dumps(self, **kwargs):
+        if self.name is self.checksum is self.size is None:
+            return ""
         return "{} {} {}".format(self.checksum, self.size, self.name)
 
 
@@ -316,7 +313,8 @@ class FilesField(FieldMixin):
         values = []
         if value:
             for val in line_separated(value):
-                values.append(FileField.from_value(val))
+                if val.strip():
+                    values.append(FileField.from_value(val))
         return cls(values=values)
 
     def dumps(self, **kwargs):
@@ -359,6 +357,8 @@ def collect_file(value):
     which contains digest, size and name.
     """
     for line in line_separated(value):
+        if not line.strip():
+            continue
         digest, size, name = space_separated(line)
         yield name, size, digest
 
@@ -382,11 +382,14 @@ class MaintainerField(FieldMixin):
             if not name:
                 name = value
                 email_address = None
-            return cls(name=name, email_address=email_address)
+        return cls(name=name or "", email_address=email_address)
 
     def dumps(self, **kwargs):
         name = self.name
         if self.email_address:
+            if any(char in name for char in ',;<>@"()[]:\\'):
+                escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+                name = f'"{escaped}"'
             name = "{} <{}>".format(name, self.email_address)
         return name.strip()
 
@@ -556,6 +559,7 @@ class Debian822(MutableMapping):
         """
         if data:
             text = None
+            paragraph = {}
             if isinstance(data, Mapping):
                 paragraph = {k.lower(): v for k, v in data.items()}
 
@@ -571,8 +575,7 @@ class Debian822(MutableMapping):
                 seq = list(data)
                 first = seq[0]
                 if isinstance(first, str):
-                    seq = (s.partition(": ") for s in seq)
-                    paragraph = {k.lower(): v for k, _, v in seq}
+                    text = "\n".join(line.rstrip("\r\n") for line in seq)
                 else:
                     # seq of (k, v) items
                     paragraph = {k.lower(): v for k, v in data}
@@ -581,7 +584,7 @@ class Debian822(MutableMapping):
                 raise TypeError(
                     "Invalid argument type. Should be one of a file-like object, "
                     "a text string, a sequence of items or a mapping but is "
-                    "instead:".format(type(data))
+                    "instead: {}".format(type(data))
                 )
             if text:
                 # we parse in a sequence of items
@@ -613,11 +616,11 @@ class Debian822(MutableMapping):
         )
         if not data:
             raise ValueError("Location has no parsable data: {}".format(location))
-        return Debian822(data)
+        return cls(data)
 
     @classmethod
     def from_string(cls, text):
-        return Debian822(textwrap.dedent(text).strip())
+        return cls(textwrap.dedent(text).strip())
 
     def to_dict(self, normalize_names=False):
         if normalize_names:
@@ -645,10 +648,12 @@ class Debian822(MutableMapping):
 
     def dump(self, file_like=None, **kwargs):
         text = self.dumps(**kwargs)
-        if file_like:
-            file_like.write(text.encode("utf-8"))
-        else:
+        if file_like is None:
             return text
+        if isinstance(file_like, io.TextIOBase) or getattr(file_like, "encoding", None):
+            file_like.write(text)
+        else:
+            file_like.write(text.encode("utf-8"))
 
 
 DEFAULT_CONTROL_FIELDS = {
@@ -733,5 +738,5 @@ def normalize_control_field_name(name):
 
     http://www.debian.org/doc/debian-policy/ch-controlfields.html#s-controlsyntax
     """
-    special_cases = dict(md5sum="MD5sum", sha1="SHA1", sha256="SHA256")
+    special_cases = dict(md5sum="MD5sum", sha1="SHA1", sha256="SHA256", sha512="SHA512")
     return "-".join(special_cases.get(w.lower(), w.capitalize()) for w in name.split("-"))
