@@ -31,7 +31,7 @@ parse_package_relationship_expression = re.compile(
     r"""
     # Capture all leading characters up to (but not including)
     # the first parenthesis, bracket or space.
-    (?P<name> [^\(\[ ]+ )
+    (?P<name> [^()\[\]\s<>]+ )
     # Ignore any whitespace.
     \s*
     # Optionally capture version restriction inside parentheses.
@@ -80,7 +80,7 @@ def parse_alternatives(expression):
     Each pipe-separated sub-expression is parsed with `parse_relationship()`
     """
     if "|" in expression:
-        alternatives = (a.strip() for a in expression.split("|") if a.strip())
+        alternatives = (a.strip() for a in expression.split("|"))
         alternatives = (parse_relationship(a) for a in alternatives)
         return OrRelationships.from_relationships(*alternatives)
     else:
@@ -106,17 +106,17 @@ def parse_relationship(expression):
     on the syntax of relationship fields for details).
     https://www.debian.org/doc/debian-policy/ch-relationships.html
     """
-    try:
-        pre = parse_package_relationship_expression(expression)
-        name = pre.group("name")
-        version = pre.group("version")
-    except AttributeError:
-        print("gd:", pre.groupdict())
-        print("this:", repr(expression))
-        raise
-
-    # Split the architecture restrictions into a tuple of strings.
-    architectures = tuple((pre.group("architectures") or "").split())
+    expression = expression.strip()
+    pre = parse_package_relationship_expression(expression)
+    # Keep accepting trailing build profiles, which are not evaluated here.
+    if not pre or not re.fullmatch(r"(?:\s*<[^<>]+>)*", expression[pre.end():]):
+        raise ValueError(f"Invalid package relationship: {expression!r}")
+    name = pre.group("name")
+    version = pre.group("version")
+    restrictions = pre.group("architectures")
+    architectures = tuple((restrictions or "").split())
+    if restrictions and not architectures:
+        raise ValueError(f"Empty architecture restriction: {expression!r}")
 
     if name and not version:
         # A package name (and optional architecture restrictions) without
@@ -127,11 +127,12 @@ def parse_relationship(expression):
         # A package name (and optional architecture restrictions) followed by a
         # relationship to specific version(s) of the package.
         tokens = [t.strip() for t in split_on_ops(version) if t and t.strip()]
-        if len(tokens) != 2:
+        operators = ("=", "<<", "<=", ">=", ">>", "<", ">")
+        if len(tokens) != 2 or tokens[0] not in operators or not version.lstrip().startswith(tokens[0]):
             # Encountered something unexpected!
             raise ValueError(
                 "Corrupt package relationship expression: Splitting operator "
-                "from version resulted in more than two tokens! "
+                "from version requires a supported operator followed by a version. "
                 "(expression: {e}, tokens: {t})".format(e=expression, t=tokens)
             )
         return VersionedRelationship(

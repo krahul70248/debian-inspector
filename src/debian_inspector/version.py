@@ -126,7 +126,7 @@ class Version(object):
 
     @classmethod
     def from_string(cls, version):
-        if not version and not isinstance(version, str):
+        if not isinstance(version, str):
             raise ValueError('Invalid version string: "{}"'.format(version))
         version = version.strip()
         if not version:
@@ -160,9 +160,9 @@ class Version(object):
 _is_valid_version = re.compile(
     r"^"
     # epoch must start with a digit
-    r"(\d+:)?"
+    r"([0-9]+:)?"
     # upstream must start with a digit
-    r"\d"
+    r"[0-9]"
     r"("
     # upstream  can contain only alphanumerics and the characters . + -
     # ~ (full stop, plus, hyphen, tilde)
@@ -342,7 +342,7 @@ def compare_version_objects(version1, version2):
     if result != 0:
         return result
     if version1.revision or version2.revision:
-        return compare_strings(version1.revision, version2.revision)
+        return compare_strings(version1.revision or "0", version2.revision or "0")
     return 0
 
 

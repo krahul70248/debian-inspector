@@ -61,7 +61,7 @@ class DebArchive(object):
         Return a tuple of name, Version, architecture suitable for sorting.
         This tuple does not contain the original_filename value.
         """
-        return tuple(v for v in self.to_dict().values() if v != "original_filename")
+        return self.name, self.version, self.architecture
 
 
 @attrs
@@ -101,10 +101,10 @@ class CodeArchive(object):
 
     def to_tuple(self):
         """
-        Return a tuple of name, Vresion, architecture suitable for sorting.
+        Return a tuple of name and version suitable for sorting.
         This tuple does not contain the original_filename values.
         """
-        return tuple(v for v in self.to_dict().values() if v != "original_filename")
+        return self.name, self.version
 
 
 @attrs
@@ -196,12 +196,13 @@ def find_latest_version(packages):
     if not packages:
         return
     packages = [DebArchive.from_filename(fn) for fn in packages]
-    packages = sorted(packages, key=lambda p: p.to_tuple())
+    if not packages:
+        return
     names = set(p.name for p in packages)
     if len(names) > 1:
         msg = "Cannot compare versions of different package names"
         raise ValueError(msg.format(" ".join(sorted(names))))
-    return packages[-1]
+    return max(packages, key=lambda p: (p.version, p.architecture or ""))
 
 
 def find_latest_versions(packages):
@@ -212,7 +213,7 @@ def find_latest_versions(packages):
     """
     if not packages:
         return
-    packages = sorted([DebArchive.from_filename(fn) for fn in packages])
+    packages = sorted((DebArchive.from_filename(fn) for fn in packages), key=lambda p: p.name)
     latests = {}
     for name, packages_group in itertools.groupby(packages, key=lambda p: p.name):
         latest = find_latest_version(packages_group)
