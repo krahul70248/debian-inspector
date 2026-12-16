@@ -17,6 +17,32 @@ from debian_inspector import version
 
 
 class PackageTestCase(unittest.TestCase):
+    def test_archive_sort_keys_exclude_original_filename(self):
+        v = version.Version.from_string("1.2")
+        binary = package.DebArchive("example", v, "all", "/tmp/example_1.2_all.deb")
+        source = package.CodeArchive("example", v, "/tmp/example_1.2.orig.tar.gz")
+        assert binary.to_tuple() == ("example", v, "all")
+        assert source.to_tuple() == ("example", v)
+
+    def test_find_latest_version_with_optional_filename(self):
+        v = version.Version.from_string("1.2")
+        archive = package.DebArchive("example", v, "all")
+        result = package.find_latest_version(["example_1.2_all.deb", archive])
+        assert result is archive
+
+    def test_find_latest_versions_with_optional_filename(self):
+        v = version.Version.from_string("1.2")
+        archive = package.DebArchive("example", v, "all")
+        result = package.find_latest_versions(
+            ["example_1.0_all.deb", "example_1.2_all.deb", archive, "other_3.0_all.deb"]
+        )
+        assert result["example"] is archive
+        assert str(result["other"].version) == "3.0"
+
+    def test_find_latest_version_with_optional_architecture(self):
+        result = package.find_latest_version(["example_1.2.dsc", "example_1.2_all.deb"])
+        assert result.architecture == "all"
+
     def test_find_latest_version(self):
         good = ["name_1.0_all.deb", "name_0.5_all.deb"]
         assert "name_1.0_all.deb" == path.basename(
