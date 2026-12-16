@@ -218,10 +218,11 @@ class BaseParagraph(debcon.FieldMixin):
         for field in fields:
             value = field.text
 
-            if not value and not value.strip():
-                continue
-
             name = field.name.replace("-", "_")
+            if not value.strip():
+                if name == "license" and field.lines:
+                    line_numbers_by_field.setdefault(name, (field.start_line, field.end_line))
+                continue
 
             # If there are duplicated fields, we keep them all, but rename them
             # with a number suffix; they will go in the extra_data mapping.
@@ -376,7 +377,7 @@ class CopyrightHeaderParagraph(BaseParagraph):
     extra_data = attrib(default=Factory(dict))
 
     def is_valid(self, strict=False):
-        valid = is_machine_readable_copyright(self.format.value)
+        valid = is_machine_readable_copyright(f"Format: {self.format.value}")
         if strict:
             valid = valid and not self.has_extra_data()
         return valid
@@ -386,11 +387,12 @@ def is_machine_readable_copyright(text):
     """
     Return True if a text is for a machine-readable copyright format.
     """
-    return text and text[:100].lower().startswith(
-        (
-            "format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0",
-            "format: http://www.debian.org/doc/packaging-manuals/copyright-format/1.0",
-        )
+    if not text:
+        return False
+    name, _, url = text.split("\n", 1)[0].partition(":")
+    return name.lower() == "format" and url.strip().rstrip("/").lower() in (
+        "https://www.debian.org/doc/packaging-manuals/copyright-format/1.0",
+        "http://www.debian.org/doc/packaging-manuals/copyright-format/1.0",
     )
 
 
@@ -435,8 +437,7 @@ class CopyrightFilesParagraph(BaseParagraph):
         valid = (
             self.files.values
             and self.copyright.statements
-            and self.license.name
-            or self.license.text
+            and (self.license.name or self.license.text)
         )
         if strict:
             valid = valid and not self.has_extra_data()
@@ -478,9 +479,9 @@ class CopyrightLicenseParagraph(BaseParagraph):
             return BaseParagraph.dumps(self)
 
     def is_valid(self, strict=False):
-        valid = self.license.name or (self.license.name and self.license.text)
+        valid = bool(self.license.name)
         if strict:
-            valid = valid and not self.has_extra_data()
+            valid = valid and bool(self.license.text) and not self.has_extra_data()
         return valid
 
 
@@ -559,29 +560,19 @@ class DebianCopyright(object):
         CatchAllParagraph paragraphs in one.
         """
         paragraphs = []
-        for typ, contigs in itertools.groupby(self.paragraphs, type):
-            contigs = list(contigs)
-            if typ != CatchAllParagraph or len(contigs) == 1:
+        def is_unknown(para):
+            return isinstance(para, CatchAllParagraph) and para.is_all_unknown()
+
+        for unknown, group in itertools.groupby(self.paragraphs, is_unknown):
+            contigs = list(group)
+            if not unknown or len(contigs) == 1:
                 paragraphs.extend(contigs)
                 continue
 
-            if not all(p.is_all_unknown() for p in contigs):
-                paragraphs.extend(contigs)
-                continue
-
-            values = []
-            start_line = 1
-            end_line = 1
-            for para in contigs:
-                values.extend(k for k in para.to_dict().values())
-                # the new start and end lines are the minimal first line and the
-                # maximal last line of contiguous paragraphs
-                first, last = para.get_first_last_line_numbers()
-                try:
-                    start_line = min([start_line, first])
-                    end_line = max([end_line, last])
-                except Exception as e:
-                    raise Exception(repr(e), start_line, first, end_line, last) from e
+            values = [value for para in contigs for value in para.to_dict().values()]
+            spans = [para.get_first_last_line_numbers() for para in contigs]
+            start_line = min(first for first, _ in spans)
+            end_line = max(last for _, last in spans)
 
             paragraphs.append(
                 CatchAllParagraph(
@@ -603,7 +594,7 @@ class DebianCopyright(object):
         "unknown" as license text is merged into a preceding empty (e.g. without
         any text) CopyrightLicenseParagraph paragraph.
         """
-        if len(self.paragraphs) <= 2:
+        if len(self.paragraphs) < 2:
             return
 
         folded_previous = False
@@ -650,7 +641,7 @@ class DebianCopyright(object):
         has_header = False
         has_files = False
         has_license = False
-        has_unknown = False
+        licenses_valid = True
         first = self.paragraphs[0]
         paragraphs = sorted(self.paragraphs, key=lambda x: repr(type(x)))
         for typ, paras in itertools.groupby(paragraphs, type):
@@ -666,17 +657,16 @@ class DebianCopyright(object):
                 has_files = all(p.is_valid(strict) for p in paras)
 
             elif typ == CopyrightLicenseParagraph:
-                has_license = all(p.is_valid(strict) for p in paras)
+                has_license = licenses_valid = all(p.is_valid(strict) for p in paras)
 
             elif typ == CatchAllParagraph:
-                has_unknown = all(p.is_valid(strict) for p in paras)
+                if strict:
+                    return False
 
             else:
                 # unknown paragraph type
                 return False
 
-        valid = has_header and has_files or (has_license and has_files)
         if strict:
-            return valid and has_unknown
-        else:
-            return valid
+            return has_header and has_files and licenses_valid
+        return has_files and (has_header or has_license)

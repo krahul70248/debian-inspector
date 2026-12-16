@@ -242,7 +242,8 @@ class Deb822Field:
         Return self.
         """
         lines = self.lines
-        while lines:
+        # Keep the declaration line even when its value is empty.
+        while len(lines) > 1:
             if not lines[-1].value.strip():
                 lines.pop()
             else:
